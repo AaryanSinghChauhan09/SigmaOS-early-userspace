@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-early-userspace: early userspace component model.
 //!
 //! Real implementation: userspaces, events, validation, deterministic storage.
