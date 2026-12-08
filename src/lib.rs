@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-early-userspace — initramfs content audit.
 //!
 //! Parses `lsinitramfs`/`lsinitrd` output (or a cpio -it listing)
