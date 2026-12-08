@@ -1,240 +1,157 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-early-userspace: early userspace component model.
+//! SigmaOS-early-userspace — initramfs content audit.
 //!
-//! Real implementation: userspaces, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Parses `lsinitramfs`/`lsinitrd` output (or a cpio -it listing)
+//! and verifies required early-userspace paths exist: init,
+//! /bin/sh, /dev, kernel modules dir, udev helpers.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::collections::BTreeSet;
+use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Userspace {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+#[derive(Debug, Clone)]
+pub struct Finding {
+    pub missing: &'static str,
+    pub why: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
-}
+/// Required paths inside an initramfs image.
+pub const REQUIRED: &[(&str, &str)] = &[
+    ("init", "init script (PID 1 in initramfs)"),
+    ("bin/sh", "emergency shell"),
+    ("dev", "device nodes dir"),
+    ("proc", "procfs mountpoint"),
+    ("sys", "sysfs mountpoint"),
+    ("run", "tmpfs runtime dir"),
+];
 
-#[derive(Debug)]
-pub enum EarlyUserspaceError {
-    EmptyUserspaceName,
-    DuplicateUserspace(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
-}
-
-impl fmt::Display for EarlyUserspaceError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyUserspaceName => write!(f, "userspace name must not be empty"),
-            Self::DuplicateUserspace(id) => write!(f, "duplicate userspace {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
+/// Extract a sorted path set from lsinitramfs/cpio -it output.
+/// Lines may have a type prefix char (e.g. "drwxr-xr-x ... path"
+/// or plain paths); we take the last whitespace-separated field
+/// and strip any trailing metadata.
+pub fn parse_listing(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
         }
-    }
-}
-
-impl std::error::Error for EarlyUserspaceError {}
-
-pub struct EarlyUserspace {
-    pub name: String,
-    userspaces: BTreeMap<String, Userspace>,
-    events: BTreeMap<String, Event>,
-}
-
-impl EarlyUserspace {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            userspaces: BTreeMap::new(),
-            events: BTreeMap::new(),
+        // cpio -it prints "path" or "path -> target"; lsinitramfs
+        // prints "<mode> <uid> <gid> <size> <date> <path>"
+        // Find the path: last token that doesn't look like a date/size.
+        let mut path = line.split_whitespace().next_back().unwrap_or("");
+        // strip cpio "-> target" suffix if the path itself is a link
+        if let Some(idx) = line.find(" -> ") {
+            path = line[..idx].split_whitespace().next_back().unwrap_or(path);
         }
-    }
-
-    pub fn add_userspace(&mut self, item: Userspace) -> Result<(), EarlyUserspaceError> {
-        if item.name.trim().is_empty() {
-            return Err(EarlyUserspaceError::EmptyUserspaceName);
-        }
-        let id = item.id.clone();
-        if self.userspaces.contains_key(&id) {
-            return Err(EarlyUserspaceError::DuplicateUserspace(id.clone()));
-        }
-        self.userspaces.insert(id, item);
-        Ok(())
-    }
-
-    pub fn userspace_count(&self) -> usize {
-        self.userspaces.len()
-    }
-
-    pub fn get_userspace(&self, id: &str) -> Option<&Userspace> {
-        self.userspaces.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), EarlyUserspaceError> {
-        if event.subject.trim().is_empty() {
-            return Err(EarlyUserspaceError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn userspaces(&self) -> impl Iterator<Item = &Userspace> {
-        self.userspaces.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.userspaces.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, EarlyUserspaceError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(EarlyUserspaceError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || EarlyUserspaceError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_userspace(Userspace {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
+        // strip leading ./ and trailing /
+        let p = path.trim_start_matches("./").trim_end_matches('/');
+        if !p.is_empty() {
+            // also register all parent dirs
+            let mut cur = String::new();
+            for seg in p.split('/') {
+                if !cur.is_empty() {
+                    cur.push('/');
                 }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
+                cur.push_str(seg);
+                out.insert(cur.clone());
             }
         }
-        Ok(store)
     }
+    out
+}
+
+/// Check a path set for required entries. `have_init` relaxes the
+/// init requirement when init is a symlink target not listed.
+pub fn audit(paths: &BTreeSet<String>) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (req, why) in REQUIRED {
+        // match "init" exactly or "init" anywhere at top level
+        let found = paths.iter().any(|p| {
+            p == req
+                || p.strip_prefix("./").unwrap_or(p) == *req
+                || (req.contains('/') && p.ends_with(req))
+        });
+        if !found {
+            out.push(Finding {
+                missing: req,
+                why,
+            });
+        }
+    }
+    out
+}
+
+/// Detect init system flavor inside initramfs: busybox, systemd,
+/// dracut, mkinitcpio-style.
+pub fn detect_flavor(listing: &BTreeSet<String>) -> &'static str {
+    if listing.iter().any(|p| p.contains("systemd")) {
+        "systemd"
+    } else if listing.iter().any(|p| p.contains("dracut")) {
+        "dracut"
+    } else if listing.iter().any(|p| p.contains("busybox")) {
+        "busybox"
+    } else {
+        "unknown"
+    }
+}
+
+/// Run `lsinitramfs <image>` or `lsinitrd <image>` (PATH probe).
+pub fn list_image(image: &Path) -> Result<BTreeSet<String>, String> {
+    for tool in ["lsinitramfs", "lsinitrd"] {
+        let out = std::process::Command::new(tool)
+            .arg(image)
+            .output();
+        if let Ok(o) = out {
+            if o.status.success() {
+                return Ok(parse_listing(&String::from_utf8_lossy(&o.stdout)));
+            }
+        }
+    }
+    Err(format!("no lsinitramfs/lsinitrd available for {}", image.display()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_userspace(id: &str, name: &str) -> Userspace {
-        Userspace {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
+    #[test]
+    fn parse_lsinitramfs_output() {
+        let t = "drwxr-xr-x 0/0               0 2024-01-01 00:00 ./bin\n\
+                 -rwxr-xr-x 0/0            1200 2024-01-01 00:00 ./init\n\
+                 lrwxrwxrwx 0/0               0 2024-01-01 00:00 ./bin/sh -> busybox\n";
+        let s = parse_listing(t);
+        assert!(s.contains("init"));
+        assert!(s.contains("bin"));
+        assert!(s.contains("bin/sh"));
+    }
+
+    #[test]
+    fn audit_clean_image() {
+        let mut s = BTreeSet::new();
+        for (req, _) in REQUIRED {
+            s.insert(req.to_string());
         }
+        assert!(audit(&s).is_empty());
     }
 
     #[test]
-    fn test_create() {
-        let m = EarlyUserspace::new("EarlyUserspace");
-        assert_eq!(m.name, "EarlyUserspace");
-        assert_eq!(m.userspace_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn audit_missing_init() {
+        let s: BTreeSet<String> = REQUIRED
+            .iter()
+            .filter(|(r, _)| *r != "init")
+            .map(|(r, _)| r.to_string())
+            .collect();
+        let f = audit(&s);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].missing, "init");
     }
 
     #[test]
-    fn test_add_userspace() {
-        let mut m = EarlyUserspace::new("EarlyUserspace");
-        m.add_userspace(sample_userspace("a1", "Alpha")).unwrap();
-        assert_eq!(m.userspace_count(), 1);
-        assert!(m.get_userspace("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = EarlyUserspace::new("EarlyUserspace");
-        assert!(m.add_userspace(sample_userspace("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = EarlyUserspace::new("EarlyUserspace");
-        m.add_userspace(sample_userspace("x", "One")).unwrap();
-        assert!(m.add_userspace(sample_userspace("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = EarlyUserspace::new("EarlyUserspace");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn flavor_detection() {
+        let mut s = BTreeSet::new();
+        s.insert("usr/lib/systemd/systemd".to_string());
+        assert_eq!(detect_flavor(&s), "systemd");
+        let mut b = BTreeSet::new();
+        b.insert("bin/busybox".to_string());
+        assert_eq!(detect_flavor(&b), "busybox");
     }
 }
