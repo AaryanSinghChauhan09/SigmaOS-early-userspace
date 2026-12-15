@@ -25,8 +25,11 @@ fn main() -> ExitCode {
                 let path = resolve(img);
                 match lib::list_image(&path) {
                     Ok(paths) => {
-                        println!("{img}: {} paths, flavor={}",
-                            paths.len(), lib::detect_flavor(&paths));
+                        println!(
+                            "{img}: {} paths, flavor={}",
+                            paths.len(),
+                            lib::detect_flavor(&paths)
+                        );
                         if args[1] == "list" {
                             for p in paths.iter().take(50) {
                                 println!("  {p}");
@@ -49,7 +52,11 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            if bad { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+            if bad {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         _ => {
             eprintln!("usage: sigmaos-initramfs-audit <audit|list> <image>...");
@@ -63,7 +70,6 @@ fn resolve(name: &str) -> PathBuf {
     if p.exists() {
         return p;
     }
-    let dir = std::env::var("SIGMAOS_INITRAMFS_DIR")
-        .unwrap_or_else(|_| "/boot".into());
+    let dir = std::env::var("SIGMAOS_INITRAMFS_DIR").unwrap_or_else(|_| "/boot".into());
     PathBuf::from(dir).join(name)
 }

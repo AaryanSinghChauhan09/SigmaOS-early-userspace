@@ -72,10 +72,7 @@ pub fn audit(paths: &BTreeSet<String>) -> Vec<Finding> {
                 || (req.contains('/') && p.ends_with(req))
         });
         if !found {
-            out.push(Finding {
-                missing: req,
-                why,
-            });
+            out.push(Finding { missing: req, why });
         }
     }
     out
@@ -98,16 +95,17 @@ pub fn detect_flavor(listing: &BTreeSet<String>) -> &'static str {
 /// Run `lsinitramfs <image>` or `lsinitrd <image>` (PATH probe).
 pub fn list_image(image: &Path) -> Result<BTreeSet<String>, String> {
     for tool in ["lsinitramfs", "lsinitrd"] {
-        let out = std::process::Command::new(tool)
-            .arg(image)
-            .output();
+        let out = std::process::Command::new(tool).arg(image).output();
         if let Ok(o) = out {
             if o.status.success() {
                 return Ok(parse_listing(&String::from_utf8_lossy(&o.stdout)));
             }
         }
     }
-    Err(format!("no lsinitramfs/lsinitrd available for {}", image.display()))
+    Err(format!(
+        "no lsinitramfs/lsinitrd available for {}",
+        image.display()
+    ))
 }
 
 #[cfg(test)]
