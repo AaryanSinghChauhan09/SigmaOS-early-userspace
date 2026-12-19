@@ -1,6 +1,6 @@
 ---
 name: sigmaos-early-userspace-maintenance
-description: Maintain SigmaOS-early-userspace (system): early userspace component
+description: "Maintain SigmaOS-early-userspace (system): early userspace component"
 ---
 
 # SigmaOS-early-userspace Maintenance & Parity Skill
