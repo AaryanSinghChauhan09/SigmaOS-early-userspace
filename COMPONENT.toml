@@ -3,7 +3,7 @@ name = "SigmaOS-early-userspace"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "early userspace component"
+description = "initramfs content audit"
 upstream = []
 
 [contract]
