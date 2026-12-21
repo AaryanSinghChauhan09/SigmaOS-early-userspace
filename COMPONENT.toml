@@ -7,7 +7,7 @@ description = "initramfs content audit"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-early-userspace"]
 depends_on = []
 
 [maturity]
