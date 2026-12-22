@@ -1,6 +1,6 @@
 # SigmaOS-early-userspace
 
-- **Description:** early userspace component
+- **Description:** initramfs content audit
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~231 non-empty LOC
 - **Tests:** `tests/` present
