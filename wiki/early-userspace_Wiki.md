@@ -4,7 +4,7 @@ early userspace component
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-early-userspace`
 - **Maturity:** Implemented
 - **Language:** rust
 
